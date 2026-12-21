@@ -1,30 +1,36 @@
-// 홍보 영상 만들기  (npm run video)
+// JWONDER STUDIO 쇼츠 만들기  (npm run video -- <편> <언어>)
 //
-// 앱을 실제로 조작하면서 화면을 녹화하고, 자막을 얹어 세로 영상 한 편을 만든다.
-// 유튜브 쇼츠 규격(1080×1920)이다 — 이 앱이 세로 화면이고, 쇼츠가 노출이 가장 넓다.
+//   npm run video -- pick en        1편 영어
+//   npm run video -- question ko    2편 한국어
+//   npm run video                   전편 × 전언어
 //
-// 왜 스크립트인가: 손으로 녹화하면 화면을 고칠 때마다 다시 찍어야 하고,
-// 어느 장면을 몇 초 보여줄지가 사람 기억에만 남는다. 여기 적어 두면 한 줄로 다시 뽑는다.
+// 대본(자막·조작)은 tools/video-scenes.mjs 에 있다. 이 파일은 녹화와 묶기만 한다.
 //
-// 자막은 **브라우저 안에서** 그린다. ffmpeg 의 drawtext 나 SVG 로 한글을 얹으면
-// 글꼴이 깨지기 쉽다. 페이지에 자막 요소를 넣으면 앱이 쓰는 글꼴로 그대로 그려진다.
+// 채널 규격 — D:\project\APP\_brand\채널_영상_올리기.md 에서 온 것:
+//   · 1080×1920 세로, 60초 안쪽
+//   · **아래 350px·오른쪽 150px 는 유튜브 버튼이 덮는다.** 자막은 그 밖에 둔다
+//   · 올리는 파일은 10MB 미만(내장 브라우저 올리기 한도)
+//   · ffmpeg 는 -threads 2 (사장님 PC 가 꺼진 적 있다)
+//   · 첫 1초에 결과, 끝 3초에 채널 끝 화면
 //
-// 광고법 주의: 효능·적중률을 말하지 않는다. '제가 만든 앱' 과 면책 문구를 끝에 넣는다.
-// 자세한 기준은 README 가 아니라 이 파일의 SCENES 자막에 그대로 반영돼 있다.
+// 자막은 **브라우저 안에서** 그린다. ffmpeg drawtext 나 SVG 로 한글을 얹으면 글꼴이 깨진다.
 
 import puppeteer from 'puppeteer-core'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { EPISODES, LANGS, END_CARD } from './video-scenes.mjs'
 
 const URL = process.env.SHOTS_URL || 'http://localhost:5174/'
-const W = 360          // CSS 픽셀
-const H = 640
-const DSF = 3          // → 1080 × 1920
+const W = 360, H = 640, DSF = 3        // → 1080 × 1920
 const FPS = 15
 const OUT = 'video'
-const FRAMES = join(OUT, 'frames')
+
+// 유튜브가 덮는 자리. 1920 중 아래 350px = 18.2% → 360×640 기준 117px.
+// 오른쪽 150px = 13.9% → 50px. 자막은 이 밖에 둔다.
+const SAFE_BOTTOM = 117
+const SAFE_RIGHT = 50
 
 const CHROME = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -35,230 +41,168 @@ if (!CHROME) { console.error('크롬을 못 찾았습니다.'); process.exit(1) 
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
-// ── 자막 ────────────────────────────────────────────────────
-// top = 위쪽에 띄움(카드가 아래에 있을 때), bottom = 아래쪽
-const CAPTION_CSS = `
+// ── 자막 + 끝 화면 ─────────────────────────────────────────
+// 채널 색: 검정 #0C0E13 · 민트 #2BF0C0 · 노랑 #FFD84D (정체성 9-00장)
+const OVERLAY_CSS = `
 #vcap {
-  position: fixed; left: 0; right: 0; z-index: 99999;
-  padding: 0 18px; text-align: center; pointer-events: none;
+  position: fixed; left: 0; right: ${SAFE_RIGHT}px; z-index: 99999;
+  padding: 0 16px; text-align: center; pointer-events: none;
   font-family: -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
-  opacity: 0; transition: opacity .35s ease;
+  opacity: 0; transition: opacity .3s ease;
 }
 #vcap.on { opacity: 1; }
 #vcap .box {
-  display: inline-block; background: #0a0818;
-  border: 1.5px solid rgba(216,178,107,.6); border-radius: 13px;
+  display: inline-block; background: #0C0E13;
+  border: 1.5px solid #2BF0C0; border-radius: 12px;
   padding: 10px 15px; color: #fff; font-size: 16px; font-weight: 700;
   line-height: 1.45; letter-spacing: -.01em; word-break: keep-all;
-  box-shadow: 0 10px 34px rgba(0,0,0,.85), 0 0 0 6px rgba(10,8,24,.55);
+  box-shadow: 0 10px 34px rgba(0,0,0,.9), 0 0 0 7px rgba(12,14,19,.6);
 }
-#vcap .sub { display: block; margin-top: 4px; font-size: 12px; font-weight: 500; color: #d8b26b; }
+#vcap .box b { color: #FFD84D; }
+#vcap .sub { display: block; margin-top: 4px; font-size: 12px; font-weight: 500; color: #2BF0C0; }
+#vend {
+  position: fixed; inset: 0; z-index: 100000; display: none;
+  background: #0C0E13; color: #fff; text-align: center;
+  flex-direction: column; align-items: center; justify-content: center;
+  font-family: -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
+}
+#vend.on { display: flex; }
+#vend .star { font-size: 54px; color: #FFD84D; line-height: 1; margin-bottom: 20px; }
+#vend .l1 { font-size: 27px; font-weight: 800; color: #2BF0C0; letter-spacing: -.01em; }
+#vend .l2 { font-size: 15px; margin-top: 10px; color: #cfd6dd; }
+#vend .brand { margin-top: 34px; font-size: 13px; letter-spacing: .22em; color: #FFD84D; font-weight: 700; }
 `
 
-async function setCaption(page, text, { pos = 'bottom', sub = null } = {}) {
-  await page.evaluate(
-    (t, p, s) => {
-      const el = document.getElementById('vcap')
-      if (!el) return
-      el.style.top = p === 'top' ? '14px' : ''
-      el.style.bottom = p === 'top' ? '' : '18px'
-      el.innerHTML = t ? `<span class="box">${t}${s ? `<span class="sub">${s}</span>` : ''}</span>` : ''
-      el.classList.toggle('on', !!t)
-    },
-    text, pos, sub
-  )
+const setCaption = (page, html, pos, sub) =>
+  page.evaluate((t, p, s, safe) => {
+    const el = document.getElementById('vcap')
+    if (!el) return
+    el.style.top = p === 'top' ? '14px' : ''
+    el.style.bottom = p === 'top' ? '' : `${safe + 10}px`
+    el.innerHTML = t ? `<span class="box">${t}${s ? `<span class="sub">${s}</span>` : ''}</span>` : ''
+    el.classList.toggle('on', !!t)
+  }, html, pos, sub || null, SAFE_BOTTOM)
+
+const showEnd = (page, card) =>
+  page.evaluate((c) => {
+    const el = document.getElementById('vend')
+    el.innerHTML = `<div class="star">★</div><div class="l1">${c.line1}</div>` +
+      `<div class="l2">${c.line2}</div><div class="brand">${c.brand}</div>`
+    el.classList.add('on')
+  }, card)
+
+// ── 한 편 만들기 ───────────────────────────────────────────
+async function makeOne(browser, ep, lang) {
+  const frames = join(OUT, `_f-${ep.id}-${lang}`)
+  await rm(frames, { recursive: true, force: true })
+  await mkdir(frames, { recursive: true })
+
+  const page = await browser.newPage()
+  await page.setViewport({ width: W, height: H, deviceScaleFactor: DSF, isMobile: true, hasTouch: true })
+  // 역방향은 진짜 기능이지만 홍보 영상에서 카드가 거꾸로 서 있으면 고장으로 보인다.
+  await page.evaluateOnNewDocument((l) => {
+    try { localStorage.setItem('arcana.settings', JSON.stringify({ lang: l, reversals: false, sound: false, soundFix: 2 })) } catch {}
+  }, lang)
+  await page.goto(URL, { waitUntil: 'networkidle0' })
+  await page.addStyleTag({ content: OVERLAY_CSS })
+  await page.evaluate(() => {
+    for (const id of ['vcap', 'vend']) {
+      const d = document.createElement('div'); d.id = id; document.body.appendChild(d)
+    }
+  })
+
+  // 녹화 전 준비 — 결과 화면까지 미리 만들어 둔다.
+  // 채널 규칙이 「첫 1초에 가장 재밌는 장면」 이라, 인트로부터 찍으면 규격에 어긋난다.
+  if (ep.prelude) await ep.prelude(page)
+
+  let n = 0
+  const stamps = []
+  const pending = []
+  const client = await page.createCDPSession()
+  client.on('Page.screencastFrame', async (f) => {
+    const name = `f${String(n++).padStart(5, '0')}.jpg`
+    // 중계는 '바뀔 때마다' 보낸다 — 간격이 제각각이라 받은 시각을 같이 적어 둔다
+    stamps.push({ name, t: (f.metadata && f.metadata.timestamp) || Date.now() / 1000 })
+    pending.push(writeFile(join(frames, name), Buffer.from(f.data, 'base64')))
+    try { await client.send('Page.screencastFrameAck', { sessionId: f.sessionId }) } catch {}
+  })
+  await client.send('Page.startScreencast', { format: 'jpeg', quality: 86, maxWidth: 1080, maxHeight: 1920, everyNthFrame: 1 })
+
+  for (const sc of ep.scenes) {
+    const cap = lang === 'ko' ? sc.cap.ko : sc.cap.en
+    const sub = lang === 'ko' ? sc.cap.koSub : sc.cap.sub
+    await setCaption(page, cap, sc.pos || 'top', sub)
+    await Promise.all([sc.act(page), wait(sc.hold * 1000)])
+  }
+
+  // 끝 화면 — 앱이 아니라 채널 화면
+  await setCaption(page, '', 'top')
+  await showEnd(page, END_CARD[lang] || END_CARD.en)
+  await wait(2800)
+
+  try { await client.send('Page.stopScreencast') } catch {}
+  await Promise.all(pending)
+  await page.close()
+
+  // ── 묶기 ──────────────────────────────────────────────
+  // 프레임마다 머문 시간이 다르므로 concat 목록에 duration 을 하나씩 적는다.
+  // 고정 fps 로 묶으면 움직임이 많던 구간이 그만큼 늘어진다.
+  stamps.sort((a, b) => a.t - b.t)
+  const lines = []
+  for (let i = 0; i < stamps.length; i++) {
+    // 마지막 장은 끝 화면이다. 다음 프레임이 없어 간격을 못 재므로 2.8초를 따로 준다.
+    const dur = i + 1 < stamps.length ? Math.min(Math.max(stamps[i + 1].t - stamps[i].t, 1 / 60), 4) : 2.8
+    lines.push(`file '${stamps[i].name}'`, `duration ${dur.toFixed(4)}`)
+  }
+  lines.push(`file '${stamps[stamps.length - 1].name}'`)
+  const listPath = join(frames, 'list.txt')
+  await writeFile(listPath, lines.join('\n'))
+
+  const out = join(OUT, `tarot-${ep.id}-${lang}.mp4`)
+  execFileSync('ffmpeg', [
+    '-y', '-hide_banner', '-loglevel', 'error', '-threads', '2',
+    '-f', 'concat', '-safe', '0', '-i', listPath,
+    '-vf', `fps=${FPS},scale=1080:1920:flags=lanczos,format=yuv420p`,
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '23',
+    '-movflags', '+faststart',
+    out,
+  ], { stdio: 'inherit' })
+
+  await rm(frames, { recursive: true, force: true })
+  const secs = stamps[stamps.length - 1].t - stamps[0].t + 2.8
+  return { out, secs, frames: n }
 }
 
-// ── 장면 ────────────────────────────────────────────────────
-// 각 장면은 { 자막, 위치, 머무는 시간(초), 그 장면에서 할 조작 }
-const SCENES = [
-  {
-    cap: '타로 앱을 하나 만들었어요',
-    sub: '직접 만든 앱이에요',
-    pos: 'bottom', hold: 2.6,
-    act: async (page) => { await page.waitForSelector('.intro'); await wait(900) },
-  },
-  {
-    cap: '스프레드 말고<br><b>질문</b>으로 고릅니다',
-    pos: 'bottom', hold: 3.2,
-    act: async (page) => {
-      await page.click('.intro')
-      await page.waitForFunction(() => document.querySelectorAll('button.topic').length > 5, { timeout: 20000 })
-      await wait(1400)
-    },
-  },
-  {
-    cap: '연애 · 짝사랑 · 일 · 돈 · 건강',
-    pos: 'top', hold: 2.8,
-    act: async (page) => {
-      // 질문 목록을 천천히 훑는다 — 이 앱이 뭘 해 주는지가 여기서 다 보인다
-      for (let i = 0; i < 16; i++) {
-        await page.evaluate(() => window.scrollBy(0, 26))
-        await wait(55)
-      }
-      await wait(500)
-    },
-  },
-  {
-    cap: '「내가 놓치고 있는 건?」',
-    pos: 'top', hold: 2.4,
-    act: async (page) => {
-      await page.evaluate(() => window.scrollTo(0, 0))
-      await wait(400)
-      await page.evaluate(() => document.querySelectorAll('button.topic')[5].click())
-      await page.waitForSelector('.pick-grid', { timeout: 25000 })
-      await wait(500)
-    },
-  },
-  {
-    cap: '카드는 <b>직접</b> 뽑아요',
-    sub: '손가락이 닿기 전까지 아무것도 정해지지 않아요',
-    pos: 'top', hold: 3.4,
-    act: async (page) => {
-      // 한 장씩 천천히 — 고르는 맛이 이 앱의 핵심이다
-      for (const i of [0, 1, 2]) {
-        await page.evaluate((k) => document.querySelectorAll('.pick-card')[k * 5 + 2].click(), i)
-        await wait(620)
-      }
-      await wait(600)
-    },
-  },
-  {
-    cap: '뽑힌 카드에서 답을 만듭니다',
-    pos: 'bottom', hold: 4.2,
-    act: async (page) => {
-      await page.waitForFunction(
-        () => [...document.querySelectorAll('.panel')].some((e) => e.innerText.trim().length > 120),
-        { timeout: 30000 }
-      )
-      await wait(2200)
-    },
-  },
-  {
-    cap: '자리마다 뜻이 다르고',
-    sub: '보이는 것 / 가려진 것 / 알아야 할 것',
-    pos: 'bottom', hold: 3.6,
-    act: async (page) => {
-      for (let i = 0; i < 26; i++) { await page.evaluate(() => window.scrollBy(0, 22)); await wait(55) }
-      await wait(500)
-    },
-  },
-  {
-    cap: '세 장이 어떻게<br>하나의 답이 되는지까지',
-    pos: 'bottom', hold: 3.8,
-    act: async (page) => {
-      await page.evaluate(() => {
-        const el = [...document.querySelectorAll('.eyebrow')].find((e) => e.innerText.length < 20)
-        if (el) el.scrollIntoView({ block: 'center' })
-      })
-      await wait(2400)
-    },
-  },
-  {
-    cap: '78장 전부 · 9개 국어<br>계정 없이, 무료로',
-    sub: '※ 재미와 성찰을 위한 앱이에요. 의료·법률·재정 상담을 대신하지 않아요.',
-    pos: 'bottom', hold: 4.6,
-    act: async (page) => {
-      for (let i = 0; i < 22; i++) { await page.evaluate(() => window.scrollBy(0, -30)); await wait(50) }
-      await wait(1600)
-    },
-  },
-]
+// ── 실행 ───────────────────────────────────────────────────
+const argEp = process.argv[2]
+const argLang = process.argv[3]
+const eps = argEp && EPISODES[argEp] ? [EPISODES[argEp]] : Object.values(EPISODES)
+const langs = argLang ? [argLang] : LANGS
 
-// ── 녹화 ────────────────────────────────────────────────────
-await rm(OUT, { recursive: true, force: true })
-await mkdir(FRAMES, { recursive: true })
-
+await mkdir(OUT, { recursive: true })   // 폴더를 통째로 지우지 않는다 — 먼저 만든 판이 날아간다
 const browser = await puppeteer.launch({
   executablePath: CHROME,
   headless: 'new',
   args: [`--window-size=${W},${H}`, '--hide-scrollbars', '--autoplay-policy=no-user-gesture-required'],
 })
 
-let n = 0
-let recordedMs = 0
-const stamps = []   // { name, t } — 프레임마다 받은 시각
+const made = []
 try {
-  const page = await browser.newPage()
-  await page.setViewport({ width: W, height: H, deviceScaleFactor: DSF, isMobile: true, hasTouch: true })
-  await page.evaluateOnNewDocument(() => {
-    try {
-      localStorage.setItem('arcana.settings', JSON.stringify({ lang: 'ko', reversals: true, sound: false, soundFix: 2 }))
-    } catch {}
-  })
-  await page.goto(URL, { waitUntil: 'networkidle0' })
-
-  // 자막 요소를 심는다
-  await page.addStyleTag({ content: CAPTION_CSS })
-  await page.evaluate(() => {
-    const d = document.createElement('div')
-    d.id = 'vcap'
-    document.body.appendChild(d)
-  })
-
-  // CDP 화면중계. page.screenshot() 은 1080×1920 에서 초당 8장이 한계였고
-  // 그 정도면 스크롤이 눈에 띄게 끊긴다. 중계는 브라우저가 바뀐 프레임을 직접 밀어 준다.
-  const client = await page.createCDPSession()
-  const pending = []
-  client.on('Page.screencastFrame', async (f) => {
-    const name = `f${String(n++).padStart(5, '0')}.jpg`
-    // 받은 시각을 같이 적어 둔다. 중계는 '바뀔 때마다' 보내므로 간격이 제각각이다 —
-    // 움직임이 많은 첫 화면은 초당 60장, 가만히 있는 구간은 몇 장이다.
-    stamps.push({ name, t: (f.metadata && f.metadata.timestamp) || Date.now() / 1000 })
-    pending.push(writeFile(join(FRAMES, name), Buffer.from(f.data, 'base64')))
-    try { await client.send('Page.screencastFrameAck', { sessionId: f.sessionId }) } catch {}
-  })
-  await client.send('Page.startScreencast', { format: 'jpeg', quality: 88, maxWidth: 1080, maxHeight: 1920, everyNthFrame: 1 })
-  const t0 = Date.now()
-
-  const shoot = (seconds) => wait(seconds * 1000)
-
-  for (const [i, sc] of SCENES.entries()) {
-    await setCaption(page, sc.cap, { pos: sc.pos, sub: sc.sub })
-    // 조작과 촬영을 같이 — 조작 중의 움직임이 영상의 전부다
-    await Promise.all([sc.act(page), shoot(sc.hold)])
-    console.log(`  ✓ ${i + 1}/${SCENES.length}  ${String(sc.cap).replace(/<[^>]+>/g, ' ').slice(0, 30)}`)
+  for (const ep of eps) {
+    for (const lang of langs) {
+      const r = await makeOne(browser, ep, lang)
+      made.push({ ep: ep.id, lang, ...r })
+      console.log(`  ✓ ${ep.id}/${lang}  ${r.secs.toFixed(1)}초  ${r.frames}프레임`)
+    }
   }
-
-  // 끝 화면 — 어디서 받는지
-  await setCaption(page, '구글 플레이에서<br><b>Tarot Card Reading</b>', { pos: 'bottom', sub: '검색해 보세요' })
-  await shoot(2.6)
-
-  recordedMs = Date.now() - t0
-  try { await client.send('Page.stopScreencast') } catch {}
-  await Promise.all(pending)
 } finally {
   await browser.close()
 }
 
-console.log(`\n프레임 ${n}장 → 영상으로 묶는 중...`)
-
-// ── ffmpeg 로 묶기 ──────────────────────────────────────────
-// 프레임마다 머문 시간이 다르므로 concat 목록에 duration 을 하나씩 적는다.
-// 고정 fps 로 묶었더니 움직임이 많던 첫 화면이 3초가 아니라 12초로 늘어졌다.
-// 상한은 4초로 둔다 — 0.5초로 조였더니 자막만 떠 있는 정지 구간이 통째로 날아갔다.
-stamps.sort((a, b) => a.t - b.t)
-const lines = []
-for (let i = 0; i < stamps.length; i++) {
-  // 마지막 장은 '어디서 받는지' 안내 화면이다. 다음 프레임이 없어 간격을 못 재므로
-  // 따로 2.6초를 준다 — 안 주면 0.07초만 스치고 끝나서 안내가 아예 안 읽힌다.
-  const dur = i + 1 < stamps.length ? Math.min(Math.max(stamps[i + 1].t - stamps[i].t, 1 / 60), 4) : 2.6
-  lines.push(`file '${stamps[i].name}'`, `duration ${dur.toFixed(4)}`)
+console.log('\n편        언어  길이     크기      제목')
+for (const m of made) {
+  const mb = statSync(m.out).size / 1048576
+  const warn = mb >= 10 ? ' ❌10MB초과' : ''
+  console.log(`${m.ep.padEnd(10)}${m.lang.padEnd(5)} ${m.secs.toFixed(1)}초  ${mb.toFixed(1)}MB${warn}   ${EPISODES[m.ep].title[m.lang]}`)
 }
-lines.push(`file '${stamps[stamps.length - 1].name}'`)
-const listPath = join(FRAMES, 'list.txt')
-await writeFile(listPath, lines.join('\n'))
-
-const out = join(OUT, 'arcana-shorts.mp4')
-execFileSync('ffmpeg', [
-  '-y', '-hide_banner', '-loglevel', 'error',
-  '-f', 'concat', '-safe', '0', '-i', listPath,
-  '-vf', `fps=${FPS},scale=1080:1920:flags=lanczos,format=yuv420p`,
-  '-c:v', 'libx264', '-preset', 'slow', '-crf', '20',
-  '-movflags', '+faststart',
-  out,
-], { stdio: 'inherit' })
-
-const secs = (recordedMs / 1000).toFixed(1)
-console.log(`\n✓ ${out}  약 ${secs}초, ${FPS}fps, 1080×1920`)
-console.log('  소리는 없습니다 — 유튜브 오디오 보관함에서 음악을 얹으세요.')
+console.log('\n소리는 없습니다 — 스튜디오 편집기에서 오디오 보관함 곡을 얹으세요.')
