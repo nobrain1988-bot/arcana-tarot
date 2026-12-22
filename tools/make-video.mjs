@@ -100,9 +100,11 @@ async function makeOne(browser, ep, lang) {
   const page = await browser.newPage()
   await page.setViewport({ width: W, height: H, deviceScaleFactor: DSF, isMobile: true, hasTouch: true })
   // 역방향은 진짜 기능이지만 홍보 영상에서 카드가 거꾸로 서 있으면 고장으로 보인다.
-  await page.evaluateOnNewDocument((l) => {
-    try { localStorage.setItem('arcana.settings', JSON.stringify({ lang: l, reversals: false, sound: false, soundFix: 2 })) } catch {}
-  }, lang)
+  // 역방향 자체가 주제인 편은 ep.settings 로 되켠다.
+  const settings = { lang, reversals: false, sound: false, soundFix: 2, ...(ep.settings || {}) }
+  await page.evaluateOnNewDocument((s) => {
+    try { localStorage.setItem('arcana.settings', JSON.stringify(s)) } catch {}
+  }, settings)
   await page.goto(URL, { waitUntil: 'networkidle0' })
   await page.addStyleTag({ content: OVERLAY_CSS })
   await page.evaluate(() => {
@@ -132,7 +134,7 @@ async function makeOne(browser, ep, lang) {
     const cap = lang === 'ko' ? sc.cap.ko : sc.cap.en
     const sub = lang === 'ko' ? sc.cap.koSub : sc.cap.sub
     await setCaption(page, cap, sc.pos || 'top', sub)
-    await Promise.all([sc.act(page), wait(sc.hold * 1000)])
+    await Promise.all([sc.act(page, lang), wait(sc.hold * 1000)])
   }
 
   // 끝 화면 — 앱이 아니라 채널 화면

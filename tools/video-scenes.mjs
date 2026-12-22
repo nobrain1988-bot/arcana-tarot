@@ -200,7 +200,259 @@ const ep3 = {
   ],
 }
 
-export const EPISODES = { pick: ep1, question: ep2, daily: ep3 }
+// ── 설정 시트 조작 ─────────────────────────────────────────
+const gear = async (page) => {
+  await page.click('.gear')
+  await page.waitForSelector('.sheet', { timeout: 10000 })
+  await wait(520)
+}
+// 시트는 max-height 88vh 에 overflow-y:auto 다 — 창이 아니라 시트를 굴려야 한다.
+const sheetScroll = async (page, steps, px = 18, ms = 55) => {
+  for (let i = 0; i < steps; i++) {
+    await page.evaluate((d) => { const s = document.querySelector('.sheet'); if (s) s.scrollBy(0, d) }, px)
+    await wait(ms)
+  }
+}
+const closeSheet = async (page) => {
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.sheet button.btn.ghost')].pop()
+    if (b) b.click()
+  })
+  await page.waitForFunction(() => !document.querySelector('.sheet'), { timeout: 8000 }).catch(() => {})
+  await wait(420)
+}
+// 언어 줄은 시트 안에서 유일한 button.between 이다(스위치는 role=switch 라 안 걸린다).
+const LANG_ORDER = ['en', 'es', 'pt', 'ko', 'ja', 'ru', 'tr', 'fr', 'de']
+const pickLang = async (page, code) => {
+  await page.evaluate((i) => {
+    const rows = document.querySelectorAll('.sheet button.between')
+    if (rows[i]) rows[i].click()
+  }, LANG_ORDER.indexOf(code))
+  await wait(1200)   // 카드 팩은 그때 불러온다 — 기다리지 않으면 영어가 잠깐 남는다
+}
+// 시트의 첫 스위치가 역방향, 둘째가 소리다
+const toggleReversals = async (page) => {
+  await page.evaluate(() => {
+    const sw = document.querySelectorAll('.sheet [role="switch"]')
+    if (sw[0]) sw[0].click()
+  })
+  await wait(620)
+}
+const goTab = async (page, idx) => {
+  await page.evaluate((k) => { const t = document.querySelectorAll('.tabbar .tab'); if (t[k]) t[k].click() }, idx)
+  await wait(950)
+}
+// 몇 장짜리 스프레드인지 모를 때 — 고르는 판이 사라질 때까지 누른다
+const pickAll = async (page, gapMs = 240) => {
+  for (let i = 0; i < 4; i++) {
+    if (await page.evaluate(() => !document.querySelector('.pick-grid'))) break
+    await page.evaluate((k) => {
+      const g = document.querySelectorAll('.pick-card')
+      if (g.length) g[Math.min(k * 5 + 2, g.length - 1)].click()
+    }, i)
+    await wait(gapMs)
+  }
+}
+// 역방향 카드가 한 장이라도 있나. alt/aria-label 의 ', reversed' 는 번역하지 않으므로
+// 어느 언어로 찍어도 이 검사가 통한다(CardArt.jsx).
+const hasReversed = (page) =>
+  page.evaluate(() => !!document.querySelector('img[alt*=", reversed"], [aria-label*=", reversed"]'))
+// 맨 앞 카드가 역방향인가. 자막이 '이 카드는 역방향' 이라고 말하는데 첫 장이 정방향이면
+// 보는 사람은 다른 카드를 찾느라 자막을 놓친다 — 첫 장이 걸릴 때까지 다시 뽑는다.
+const firstReversed = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector('.spread-row img, .spread-row [aria-label]')
+    if (!el) return false
+    const s = el.getAttribute('alt') || el.getAttribute('aria-label') || ''
+    return /,\s*reversed/.test(s)
+  })
+
+// ── 4편: 카드 뜻까지 9개 국어 ──────────────────────────────
+// 같은 카드가 그대로 있는데 글만 바뀌는 게 이 편의 전부다.
+// App.jsx 의 interpret() 가 ui·t 를 의존성으로 들고 있어서, 언어를 바꾸면
+// 이미 뽑아 둔 리딩이 그 자리에서 다시 번역된다 — 다시 뽑을 필요가 없다.
+const TARGETS = { en: ['es', 'ja'], ko: ['en', 'es'] }
+const ep4 = {
+  id: 'lang',
+  title: { en: 'Your cards, in your language | Tarot #shorts', ko: '카드 뜻까지 9개 국어로 | 타로 #shorts' },
+  prelude: async (page) => {
+    await page.waitForSelector('.intro')
+    await enterApp(page)
+    await openTopic(page, 5)
+    await pickCards(page, 3, 240)
+    await untilReading(page)
+    await scroll(page, 10)
+    await wait(1000)
+  },
+  scenes: [
+    {
+      cap: { en: 'This reading is in English.', ko: '이 리딩은 한국어로 나왔어요' },
+      pos: 'top', hold: 2.4,
+      act: async () => { await wait(1900) },
+    },
+    {
+      cap: { en: 'Only because that is your phone’s language.', ko: '폰 언어가 한국어라서 그래요' },
+      pos: 'top', hold: 3.2,
+      act: async (page) => { await gear(page); await wait(900) },
+    },
+    {
+      cap: { en: 'It speaks <b>9</b>.', ko: '<b>9개 국어</b>를 해요' },
+      pos: 'top', hold: 3.6,
+      act: async (page) => { await sheetScroll(page, 13, 16); await wait(700) },
+    },
+    {
+      cap: { en: 'Tap one.', ko: '하나만 누르면' },
+      pos: 'top', hold: 2.8,
+      act: async (page, l) => { await pickLang(page, TARGETS[l][0]); await closeSheet(page) },
+    },
+    {
+      cap: { en: 'Same three cards. Now Spanish.', ko: '같은 세 장, 이번엔 영어로' },
+      pos: 'top', hold: 4.0,
+      act: async (page) => { await scroll(page, 14); await wait(1400) },
+    },
+    {
+      cap: { en: 'Not just the buttons —', ko: '버튼만 바뀌는 게 아니라 —' },
+      pos: 'top', hold: 3.4,
+      act: async (page, l) => { await gear(page); await pickLang(page, TARGETS[l][1]); await closeSheet(page) },
+    },
+    {
+      cap: { en: '— the card meanings too.', ko: '— 카드 해석까지 바뀌어요' },
+      pos: 'top', hold: 4.2,
+      act: async (page) => { await scroll(page, 16); await wait(1600) },
+    },
+    {
+      cap: {
+        en: '9 languages, written one by one.', sub: 'Not run through a translator',
+        ko: '9개 언어를 하나씩 따로 썼어요', koSub: '번역기를 돌린 게 아니에요',
+      },
+      pos: 'top', hold: 3.4,
+      act: async (page) => { await scroll(page, 12); await wait(900) },
+    },
+  ],
+}
+
+// ── 5편: 역방향을 끄고 켠다 ────────────────────────────────
+// 이 편만 역방향을 켜고 녹화한다. 거꾸로 선 카드를 보여 주는 게 주제라서.
+const ep5 = {
+  id: 'reversals',
+  settings: { reversals: true },
+  title: { en: 'Reversed cards: your call | Tarot #shorts', ko: '역방향, 켜고 끌 수 있어요 | 타로 #shorts' },
+  prelude: async (page) => {
+    await page.waitForSelector('.intro')
+    await enterApp(page)
+    // 역방향은 확률이라 한 장도 안 걸릴 수 있다. 걸릴 때까지 다시 뽑는다.
+    for (let i = 0; i < 8; i++) {
+      await openTopic(page, 5)
+      await pickCards(page, 3, 220)
+      await untilReading(page)
+      await wait(700)
+      if (await firstReversed(page)) break
+      // 8번째까지 안 걸리면(확률 1/256) 역방향이 한 장이라도 있으면 그걸로 간다
+      if (i === 7 && (await hasReversed(page))) break
+      await drawAgain(page)
+    }
+    await scroll(page, 6)
+    await wait(900)
+  },
+  scenes: [
+    {
+      cap: { en: 'This card came up <b>reversed</b>.', ko: '이 카드는 <b>역방향</b>으로 나왔어요' },
+      pos: 'top', hold: 2.8,
+      act: async () => { await wait(2200) },
+    },
+    {
+      cap: { en: 'Upside down, it says something else.', ko: '거꾸로 서면 뜻이 달라져요' },
+      pos: 'top', hold: 3.8,
+      act: async (page) => { await scroll(page, 5); await wait(2200) },
+    },
+    {
+      cap: { en: 'Some readers use it. Some never do.', ko: '쓰는 리더도 있고, 안 쓰는 리더도 있어요' },
+      pos: 'top', hold: 3.2,
+      act: async (page) => { await scroll(page, 8); await wait(1200) },
+    },
+    {
+      cap: { en: 'So it is a switch.', ko: '그래서 스위치로 뒀어요' },
+      pos: 'top', hold: 4.0,
+      act: async (page) => { await gear(page); await sheetScroll(page, 30, 22, 36); await wait(900) },
+    },
+    {
+      cap: { en: 'Turn it off —', ko: '끄고 나면 —' },
+      pos: 'top', hold: 2.8,
+      act: async (page) => { await toggleReversals(page); await wait(900) },
+    },
+    {
+      cap: { en: '— and every card lands upright.', ko: '— 전부 정방향으로 나와요' },
+      pos: 'top', hold: 5.2,
+      act: async (page) => {
+        await closeSheet(page)
+        await drawAgain(page)
+        await openTopic(page, 5)
+        await pickCards(page, 3, 220)
+        await untilReading(page)
+        await wait(1200)
+      },
+    },
+    {
+      cap: { en: 'Your deck, your rules.', ko: '내 덱은 내 방식대로' },
+      pos: 'top', hold: 3.0,
+      act: async (page) => { await scroll(page, 14); await wait(900) },
+    },
+  ],
+}
+
+// ── 6편: 뽑은 건 알아서 쌓이고, 폰 밖으로 안 나간다 ────────
+// 일기를 채우려면 기록이 있어야 한다. 가짜로 넣지 않고 녹화 전에 실제로 세 번 뽑는다.
+const ep6 = {
+  id: 'journal',
+  title: { en: 'Every reading saves itself | Tarot #shorts', ko: '뽑은 건 알아서 쌓여요 | 타로 #shorts' },
+  prelude: async (page) => {
+    await page.waitForSelector('.intro')
+    await enterApp(page)
+    for (const idx of [5, 28, 12]) {
+      await openTopic(page, idx)
+      await pickAll(page, 200)
+      await untilReading(page)
+      await wait(500)
+      await drawAgain(page)
+    }
+    await goTab(page, 1)
+    await wait(900)
+  },
+  scenes: [
+    {
+      cap: { en: 'Every reading you drew is already here.', ko: '뽑은 리딩이 벌써 여기 다 있어요' },
+      pos: 'top', hold: 3.0,
+      act: async () => { await wait(2400) },
+    },
+    {
+      cap: { en: 'You never pressed save.', ko: '저장을 누른 적도 없는데요' },
+      pos: 'top', hold: 3.2,
+      act: async (page) => { await scroll(page, 14); await wait(1200) },
+    },
+    {
+      cap: { en: 'The date, the cards, what it said.', ko: '날짜, 카드, 뭐라고 했는지까지' },
+      pos: 'top', hold: 3.6,
+      act: async (page) => { await scroll(page, 16); await wait(1300) },
+    },
+    {
+      cap: { en: 'And none of it leaves the phone.', ko: '그런데 폰 밖으로는 안 나가요' },
+      pos: 'top', hold: 3.4,
+      act: async (page) => { await scroll(page, 16); await wait(1300) },
+    },
+    {
+      cap: { en: 'No account. Nothing uploaded.', sub: 'There is no server to send it to', ko: '계정도 없고, 어디로도 안 보내요', koSub: '보낼 서버 자체가 없어요' },
+      pos: 'top', hold: 4.2,
+      act: async (page) => { await gear(page); await sheetScroll(page, 40, 22); await wait(900) },
+    },
+    {
+      cap: { en: 'Free on Google Play.', ko: '구글 플레이에서 무료예요' },
+      pos: 'top', hold: 2.8,
+      act: async (page) => { await closeSheet(page); await wait(800) },
+    },
+  ],
+}
+
+export const EPISODES = { pick: ep1, question: ep2, daily: ep3, lang: ep4, reversals: ep5, journal: ep6 }
 
 // 끝 화면 — 채널 색(검정·민트·노랑). 앱 화면이 아니라 채널 화면이다.
 export const END_CARD = {
