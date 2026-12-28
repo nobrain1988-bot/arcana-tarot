@@ -452,7 +452,152 @@ const ep6 = {
   ],
 }
 
-export const EPISODES = { pick: ep1, question: ep2, daily: ep3, lang: ep4, reversals: ep5, journal: ep6 }
+// ── 7편: 1909년 원본 그림 ──────────────────────────────────
+// 예/아니오는 한 장짜리라 카드가 가장 크게 나온다(ResultView 의 single → 210px).
+// 그 큰 한 장으로 열고, 세 장이 뒤집히는 연출과 일기에 쌓인 카드 그림으로 받는다.
+const ep7 = {
+  id: 'art',
+  title: { en: 'The real 1909 cards | Tarot #shorts', ko: '1909년 그 그림 그대로예요 | 타로 #shorts' },
+  prelude: async (page) => {
+    await page.waitForSelector('.intro')
+    await enterApp(page)
+    await openTopic(page, 28)
+    await pickAll(page, 240)
+    await untilReading(page)
+    await wait(1400)
+  },
+  scenes: [
+    {
+      cap: { en: 'This is the deck from <b>1909</b>.', ko: '<b>1909년</b>에 나온 그 덱이에요' },
+      pos: 'top', hold: 2.8,
+      act: async () => { await wait(2200) },
+    },
+    {
+      cap: { en: 'Rider–Waite–Smith —<br>the one everybody pictures.', ko: '라이더-웨이트-스미스 —<br>타로 하면 떠오르는 그 그림' },
+      pos: 'top', hold: 3.6,
+      act: async (page) => { await scroll(page, 5); await wait(2300) },
+    },
+    {
+      cap: { en: 'Not redrawn. The original artwork.', ko: '새로 그린 게 아니라 원본 그대로예요' },
+      pos: 'top', hold: 3.4,
+      act: async (page) => { await scroll(page, 4); await wait(2000) },
+    },
+    {
+      cap: { en: 'All <b>78</b> of them.', ko: '<b>78장</b> 전부요' },
+      pos: 'top', hold: 5.4,
+      act: async (page) => {
+        await drawAgain(page)
+        await openTopic(page, 5)
+        await pickCards(page, 3, 240)
+        await untilReading(page)
+        await wait(1500)
+      },
+    },
+    {
+      cap: { en: 'You will meet all of them eventually.', ko: '뽑다 보면 다 만나게 돼요' },
+      pos: 'top', hold: 4.0,
+      act: async (page) => { await goTab(page, 1); await scroll(page, 16); await wait(1200) },
+    },
+    {
+      cap: { en: 'Free on Google Play.', ko: '구글 플레이에서 무료예요' },
+      pos: 'top', hold: 2.8,
+      act: async (page) => { await scroll(page, 12); await wait(800) },
+    },
+  ],
+}
+
+// ── 8편: 리딩을 그림 한 장으로 ─────────────────────────────
+// 데스크톱 크롬에는 폰 공유 시트가 없다(navigator.share 가 없어서 클립보드로 떨어진다).
+// 그래서 그 자리를 우리가 대신 받는다 — **그림은 앱 코드(share.js 의 makeShareImage)가
+// 실제로 만든 진짜 파일이다.** 화면에 가짜로 그려 넣는 게 아니다.
+const catchShare = (page) =>
+  page.evaluate(() => {
+    window.__shot = null
+    navigator.canShare = () => true
+    navigator.share = async (data) => {
+      const f = data && data.files && data.files[0]
+      if (f) window.__shot = URL.createObjectURL(f)
+    }
+  })
+const tapShare = async (page) => {
+  await page.evaluate(() => {
+    const b = document.querySelector('.stack button.btn.ghost')
+    if (b) { b.scrollIntoView({ block: 'center' }); b.click() }
+  })
+  await page.waitForFunction(() => !!window.__shot, { timeout: 20000 }).catch(() => {})
+  await wait(500)
+}
+// 공유 그림은 1080×1350(4:5)이다. 아래 117px·위 자막 자리를 비우고 가운데에 놓는다.
+const showShot = (page) =>
+  page.evaluate(() => {
+    let el = document.getElementById('vshot')
+    if (!el) {
+      el = document.createElement('div')
+      el.id = 'vshot'
+      el.style.cssText =
+        'position:fixed;inset:0;z-index:99998;background:#0C0E13;' +
+        'display:flex;align-items:center;justify-content:center;padding:84px 16px 124px;'
+      document.body.appendChild(el)
+    }
+    el.innerHTML = window.__shot
+      ? '<img src="' + window.__shot + '" style="max-width:100%;max-height:100%;border-radius:10px;' +
+        'box-shadow:0 18px 60px rgba(0,0,0,.85);border:1px solid rgba(43,240,192,.3)">'
+      : ''
+    el.style.display = 'flex'
+  })
+const hideShot = (page) =>
+  page.evaluate(() => { const e = document.getElementById('vshot'); if (e) e.style.display = 'none' })
+
+const ep8 = {
+  id: 'share',
+  title: { en: 'Your reading, as one image | Tarot #shorts', ko: '리딩이 그림 한 장이 돼요 | 타로 #shorts' },
+  prelude: async (page) => {
+    await page.waitForSelector('.intro')
+    await catchShare(page)
+    await enterApp(page)
+    await openTopic(page, 5)
+    await pickCards(page, 3, 240)
+    await untilReading(page)
+    await wait(900)
+    await tapShare(page)      // 녹화 전에 한 번 — 첫 1초가 그림이어야 한다
+    await showShot(page)
+    await wait(600)
+  },
+  scenes: [
+    {
+      cap: { en: 'Your reading, as one image.', ko: '리딩이 그림 한 장이 돼요' },
+      pos: 'top', hold: 3.0,
+      act: async () => { await wait(2400) },
+    },
+    {
+      cap: { en: 'The cards, the meaning, your question.', ko: '카드, 뜻, 물어본 질문까지' },
+      pos: 'top', hold: 3.4,
+      act: async () => { await wait(2800) },
+    },
+    {
+      cap: { en: 'One tap made it.', ko: '한 번 누르면 돼요' },
+      pos: 'top', hold: 3.4,
+      act: async (page) => { await hideShot(page); await wait(700); await scroll(page, 14); await wait(900) },
+    },
+    {
+      cap: { en: 'This one.', ko: '여기요' },
+      pos: 'top', hold: 3.2,
+      act: async (page) => { await tapShare(page); await wait(1200) },
+    },
+    {
+      cap: { en: 'Ready to post. Nothing to crop.', ko: '그대로 올리면 돼요. 자를 데가 없어요' },
+      pos: 'top', hold: 3.6,
+      act: async (page) => { await showShot(page); await wait(2600) },
+    },
+    {
+      cap: { en: 'Free on Google Play.', ko: '구글 플레이에서 무료예요' },
+      pos: 'top', hold: 2.8,
+      act: async () => { await wait(2200) },
+    },
+  ],
+}
+
+export const EPISODES = { pick: ep1, question: ep2, daily: ep3, lang: ep4, reversals: ep5, journal: ep6, art: ep7, share: ep8 }
 
 // 끝 화면 — 채널 색(검정·민트·노랑). 앱 화면이 아니라 채널 화면이다.
 export const END_CARD = {
